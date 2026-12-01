@@ -1,4 +1,4 @@
-// Written: 2026-10-29 21:55, updated 2026-11-14 21:20 (Asia/Jerusalem)
+// Written: 2026-10-29 21:55, updated 2026-12-01 14:00 (Asia/Jerusalem)
 package il.yoel.shabatalarm
 
 import android.app.Activity
@@ -49,6 +49,7 @@ class EditAlarmActivity : AppCompatActivity() {
     private lateinit var gradualInput: TextInputEditText
     private lateinit var shabbatSwitch: MaterialSwitch
     private lateinit var dismissSwitch: MaterialSwitch
+    private lateinit var mathSwitch: MaterialSwitch
     private lateinit var snoozeSwitch: MaterialSwitch
     private lateinit var snoozeLayout: TextInputLayout
     private lateinit var snoozeInput: TextInputEditText
@@ -131,6 +132,7 @@ class EditAlarmActivity : AppCompatActivity() {
         gradualInput = findViewById(R.id.gradualInput)
         shabbatSwitch = findViewById(R.id.shabbatSwitch)
         dismissSwitch = findViewById(R.id.dismissSwitch)
+        mathSwitch = findViewById(R.id.mathSwitch)
         snoozeSwitch = findViewById(R.id.snoozeSwitch)
         snoozeLayout = findViewById(R.id.snoozeLayout)
         snoozeInput = findViewById(R.id.snoozeInput)
@@ -172,6 +174,7 @@ class EditAlarmActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnFile).setOnClickListener { pickFile.launch(arrayOf("audio/*")) }
         findViewById<Button>(R.id.btnBeep).setOnClickListener { pickBuiltin() }
+        findViewById<Button>(R.id.btnRecord).setOnClickListener { startRecordFlow() }
         btnPreview.setOnClickListener { if (previewing) endPreview() else startPreview() }
 
         modeGroup.setOnCheckedChangeListener { _, _ -> updateEnabledState() }
@@ -251,6 +254,7 @@ class EditAlarmActivity : AppCompatActivity() {
     private fun showSoundName() {
         val icon = when {
             BuiltinSounds.isBuiltin(alarm.soundUri) -> "📢 "
+            alarm.soundUri!!.startsWith("file:") -> "🎙️ "
             alarm.soundUri!!.startsWith("content://com.android") ||
                 alarm.soundUri!!.contains("document") -> "🎵 "
             else -> "🔔 "
@@ -281,6 +285,7 @@ class EditAlarmActivity : AppCompatActivity() {
         gradualInput.setText(alarm.gradualSeconds.toString())
         shabbatSwitch.isChecked = alarm.shabbat
         dismissSwitch.isChecked = alarm.allowDismiss
+        mathSwitch.isChecked = alarm.mathDismiss
         snoozeSwitch.isChecked = alarm.snoozeEnabled
         snoozeInput.setText(alarm.snoozeMinutes.toString())
         snoozeMaxInput.setText(alarm.snoozeMax.toString())
@@ -295,6 +300,7 @@ class EditAlarmActivity : AppCompatActivity() {
         val shabbat = shabbatSwitch.isChecked
         dismissSwitch.isEnabled = !shabbat
         if (shabbat) dismissSwitch.isChecked = false
+        mathSwitch.isEnabled = !shabbat && dismissSwitch.isChecked
         snoozeSwitch.isEnabled = !shabbat
         val showSnooze = !shabbat && snoozeSwitch.isChecked
         snoozeLayout.visibility = if (showSnooze) View.VISIBLE else View.GONE
@@ -322,6 +328,7 @@ class EditAlarmActivity : AppCompatActivity() {
         alarm.shabbat = shabbatSwitch.isChecked
         // In Shabbat mode the switch is forced off on screen; keep the user's own choice for later
         if (!alarm.shabbat) alarm.allowDismiss = dismissSwitch.isChecked
+        alarm.mathDismiss = mathSwitch.isChecked
         alarm.snoozeEnabled = snoozeSwitch.isChecked && !alarm.shabbat
         alarm.snoozeMinutes = readInt(snoozeInput, 5, 1, 60)
         alarm.snoozeMax = readInt(snoozeMaxInput, 3, 0, 99)
@@ -368,6 +375,150 @@ class EditAlarmActivity : AppCompatActivity() {
     override fun onPause() {
         endPreview()
         super.onPause()
+    }
+
+    // ---------- voice recording ----------
+
+    private var recorder: android.media.MediaRecorder? = null
+    private var recPlayer: android.media.MediaPlayer? = null
+    private var recFile: java.io.File? = null
+    private var recStartedAt = 0L
+    private val recTick = object : Runnable {
+        override fun run() {
+            val sec = (System.currentTimeMillis() - recStartedAt) / 1000
+            recStatus?.text = "● מקליט… ${sec} שנ' (עד 60)"
+            handler.postDelayed(this, 500)
+        }
+    }
+    private var recStatus: TextView? = null
+
+    private val micPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (ok) showRecordDialog()
+            else Toast.makeText(this, "צריך לאשר גישה למיקרופון כדי להקליט", Toast.LENGTH_LONG).show()
+        }
+
+    private fun startRecordFlow() {
+        endPreview()
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) showRecordDialog() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun showRecordDialog() {
+        val dir = java.io.File(filesDir, "recordings").apply { mkdirs() }
+        val file = java.io.File(dir, "rec_${System.currentTimeMillis()}.m4a")
+        recFile = file
+        var hasRecording = false
+
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val status = TextView(this).apply {
+            text = "לחץ \"הקלטה\" ודבר. ההקלטה תתנגן בלולאה בזמן הצלצול."
+            textSize = 16f
+        }
+        recStatus = status
+        val btnRec = Button(this).apply { text = "● הקלטה" }
+        val btnPlay = Button(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
+            .apply { text = "▶ השמעה"; isEnabled = false }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(status); addView(btnRec); addView(btnPlay)
+        }
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("🎙️ הקלטה קולית לצלצול")
+            .setView(box)
+            .setPositiveButton("שמירה", null)
+            .setNegativeButton("ביטול", null)
+            .create()
+
+        btnRec.setOnClickListener {
+            if (recorder == null) {
+                stopRecPlayer()
+                if (startRecording(file)) {
+                    btnRec.text = "■ עצירה"; btnPlay.isEnabled = false
+                } else status.text = "לא הצלחתי להתחיל הקלטה"
+            } else {
+                hasRecording = stopRecording()
+                btnRec.text = "● הקלטה מחדש"
+                btnPlay.isEnabled = hasRecording
+                status.text = if (hasRecording) "✔ ההקלטה מוכנה — אפשר להשמיע או לשמור" else "ההקלטה קצרה מדי, נסה שוב"
+            }
+        }
+        btnPlay.setOnClickListener {
+            if (recPlayer != null) { stopRecPlayer(); btnPlay.text = "▶ השמעה"; return@setOnClickListener }
+            try {
+                recPlayer = android.media.MediaPlayer().apply {
+                    setDataSource(file.absolutePath); prepare(); start()
+                    setOnCompletionListener { stopRecPlayer(); btnPlay.text = "▶ השמעה" }
+                }
+                btnPlay.text = "■ עצירה"
+            } catch (_: Exception) { stopRecPlayer() }
+        }
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                hasRecording = stopRecording() || hasRecording
+                if (!hasRecording) {
+                    Toast.makeText(this, "עדיין אין הקלטה", Toast.LENGTH_SHORT).show(); return@setOnClickListener
+                }
+                alarm.soundUri = Uri.fromFile(file).toString()
+                alarm.soundName = "הקלטה שלי (" +
+                    java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date()) + ")"
+                showSoundName()
+                saved = true
+                dlg.dismiss()
+            }
+        }
+        saved = false
+        dlg.setOnDismissListener {
+            if (recorder != null) stopRecording()
+            stopRecPlayer()
+            recStatus = null
+            if (!saved) file.delete()
+        }
+        dlg.show()
+    }
+
+    private var saved = false
+
+    private fun startRecording(file: java.io.File): Boolean = try {
+        val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this)
+        else android.media.MediaRecorder()
+        r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+        r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+        r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+        r.setAudioEncodingBitRate(128_000)
+        r.setAudioSamplingRate(44_100)
+        r.setMaxDuration(60_000)
+        r.setOutputFile(file.absolutePath)
+        r.setOnInfoListener { _, what, _ ->
+            if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                stopRecording(); recStatus?.text = "✔ הגעת ל-60 שניות — ההקלטה נשמרה"
+            }
+        }
+        r.prepare(); r.start()
+        recorder = r
+        recStartedAt = System.currentTimeMillis()
+        handler.post(recTick)
+        true
+    } catch (_: Exception) {
+        recorder = null; false
+    }
+
+    /** @return true if a usable recording exists */
+    private fun stopRecording(): Boolean {
+        handler.removeCallbacks(recTick)
+        val r = recorder ?: return (recFile?.length() ?: 0L) > 1000
+        recorder = null
+        val ok = try { r.stop(); true } catch (_: Exception) { false }
+        r.release()
+        return ok && (recFile?.length() ?: 0L) > 1000
+    }
+
+    private fun stopRecPlayer() {
+        recPlayer?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+        recPlayer = null
     }
 
     private fun fileName(uri: Uri): String {

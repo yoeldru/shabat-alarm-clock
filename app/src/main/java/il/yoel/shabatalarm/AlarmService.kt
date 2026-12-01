@@ -1,4 +1,4 @@
-// Written: 2026-10-29 21:40, updated 2026-11-14 21:15 (Asia/Jerusalem)
+// Written: 2026-10-29 21:40, updated 2026-12-01 13:45 (Asia/Jerusalem)
 package il.yoel.shabatalarm
 
 import android.app.Notification
@@ -146,7 +146,8 @@ class AlarmService : Service() {
             if (alarm.canSnooze()) {
                 b.addAction(0, "נודניק (${alarm.snoozeMinutes} ד')${alarm.snoozesLeftText()}", servicePending(ACTION_SNOOZE, 2))
             }
-            if (alarm.canDismiss()) b.addAction(0, "כיבוי", servicePending(ACTION_STOP, 3))
+            // With a math problem, turning off is only possible from the ring screen
+            if (alarm.canDismiss() && !alarm.mathDismiss) b.addAction(0, "כיבוי", servicePending(ACTION_STOP, 3))
         }
         return b.build()
     }

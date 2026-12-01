@@ -1,4 +1,4 @@
-// Written: 2026-10-29 21:50, updated 2026-11-14 21:25 (Asia/Jerusalem)
+// Written: 2026-10-29 21:50, updated 2026-12-01 13:45 (Asia/Jerusalem)
 package il.yoel.shabatalarm
 
 import android.Manifest
@@ -92,6 +92,8 @@ class MainActivity : AppCompatActivity() {
             if (a.label.isNotBlank()) tags.add(a.label)
             if (a.shabbat) tags.add("🕯️ מצב שבת")
             else if (!a.allowDismiss) tags.add("🔒 בלי כיבוי")
+            else if (a.mathDismiss) tags.add("🧮 תרגיל לכיבוי")
+            if (a.soundUri?.startsWith("file:") == true) tags.add("🎙️ הקלטה")
             tags.add("${a.ringSeconds} שנ'")
             when (a.mode) {
                 RingMode.VIBRATE_ONLY -> tags.add("רטט בלבד")

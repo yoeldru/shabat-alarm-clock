@@ -1,4 +1,4 @@
-// Written: 2026-10-29 21:35, updated 2026-11-14 21:15 (Asia/Jerusalem)
+// Written: 2026-10-29 21:35, updated 2026-12-01 13:45 (Asia/Jerusalem)
 package il.yoel.shabatalarm
 
 import android.content.Context
@@ -38,6 +38,8 @@ data class Alarm(
     var snoozeCount: Int = 0,
     /** false = no "stop" button; the alarm rings for ringSeconds and stops by itself */
     var allowDismiss: Boolean = true,
+    /** true = turning off requires solving an addition/subtraction problem up to 30 */
+    var mathDismiss: Boolean = false,
     /** Shabbat mode: cannot be stopped, rings for ringSeconds and stops by itself */
     var shabbat: Boolean = false,
     /** Pending snooze time in millis, 0 = none */
@@ -87,7 +89,7 @@ data class Alarm(
         put("volume", volume); put("gradual", gradual); put("gradualSeconds", gradualSeconds)
         put("snoozeEnabled", snoozeEnabled); put("snoozeMinutes", snoozeMinutes)
         put("snoozeMax", snoozeMax); put("snoozeCount", snoozeCount)
-        put("shabbat", shabbat); put("allowDismiss", allowDismiss); put("snoozeAt", snoozeAt)
+        put("shabbat", shabbat); put("allowDismiss", allowDismiss); put("mathDismiss", mathDismiss); put("snoozeAt", snoozeAt)
     }
 
     companion object {
@@ -114,6 +116,7 @@ data class Alarm(
             snoozeCount = o.optInt("snoozeCount", 0),
             shabbat = o.optBoolean("shabbat", false),
             allowDismiss = o.optBoolean("allowDismiss", true),
+            mathDismiss = o.optBoolean("mathDismiss", false),
             snoozeAt = o.optLong("snoozeAt", 0L)
         )
     }
